@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Block Blast - Full Screen</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { 
+            text-align: center; 
+            font-family: 'Segoe UI', sans-serif; 
+            background: #0f172a; 
+            color: white; 
+            margin: 0; 
+            padding: 0; 
+            overflow: hidden; 
+            touch-action: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            width: 100vw;
+        }
+        .ui { 
+            background: #1e293b; 
+            padding: 10px 30px; 
+            border-radius: 50px; 
+            border: 2px solid #38bdf8; 
+            box-shadow: 0 0 20px rgba(56,189,248,0.2);
+            margin-bottom: 10px;
+            z-index: 10;
+        }
+        h2 { margin: 0; color: #38bdf8; font-size: clamp(18px, 5vw, 24px); letter-spacing: 2px; }
+        
+        #game-wrapper {
+            position: relative;
+            width: 100%;
+            height: 80%; /* Memberikan ruang untuk UI di atas */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas { 
+            background: #1e293b; 
+            border-radius: 15px; 
+            box-shadow: 0 0 50px rgba(0,0,0,0.8); 
+            cursor: grab; 
+            border: 3px solid #334155;
+            max-width: 95%;
+            max-height: 95%;
+            object-fit: contain;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="ui">
+        <h2>SCORE: <span id="score">0</span></h2>
+    </div>
+
+    <div id="game-wrapper">
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+
+        // Pengaturan Grid Dinamis
+        const GRID_SIZE = 8;
+        let CELL_SIZE, OFFSET_X, OFFSET_Y, CANVAS_W, CANVAS_H;
+
+        function resize() {
+            // Menghitung ukuran berdasarkan layar
+            const padding = 40;
+            const availableW = window.innerWidth - padding;
+            const availableH = window.innerHeight * 0.75; // 75% dari tinggi layar
+
+            // Mencari mana yang paling kecil agar tetap kotak
+            const size = Math.min(availableW, availableH / 1.4);
+            
+            CANVAS_W = size;
+            CANVAS_H = size * 1.45; // Rasio memanjang untuk tempat balok di bawah
+
+            canvas.width = CANVAS_W;
+            canvas.height = CANVAS_H;
+
+            CELL_SIZE = (CANVAS_W * 0.9) / GRID_SIZE;
+            OFFSET_X = (CANVAS_W - (CELL_SIZE * GRID_SIZE)) / 2;
+            OFFSET_Y = 20;
+
+            // Update posisi balok cadangan agar tidak keluar layar
+            if(shapes.length > 0) {
+                shapes.forEach((s, i) => {
+                    s.origX = (CANVAS_W / 3) * i + (CANVAS_W / 6) - (s.type[0].length * (CELL_SIZE * 0.6) / 2);
+                    s.origY = CANVAS_H - (CANVAS_H * 0.2);
+                    if(!dragItem) {
+                        s.x = s.origX; s.y = s.origY;
+                    }
+                });
+            }
+        }
+
+        let grid = Array(GRID_SIZE).fill().map(() => Array(GRID_SIZE).fill(0));
+        let shapes = [];
+        let dragItem = null;
+        let score = 0;
+        let particles = [];
+        let shake = 0;
+
+        const SHAPES = [
+            [[1,1,1]], [[1],[1],[1]], [[1,1],[1,1]], 
+            [[1,0],[1,0],[1,1]], [[1,1,1,1]], [[1]],
+            [[0,1],[1,1],[0,1]], [[1,1],[1,0]], [[1,1,1],[0,1,0]]
+        ];
+
+        function createExplosion(x, y, color) {
+            for(let i=0; i<8; i++) {
+                particles.push({
+                    x, y, vx: (Math.random()-0.5)*10, vy: (Math.random()-0.5)*10,
+                    size: Math.random()*4+2, color, life: 1
+                });
+            }
+        }
+
+        function spawnShapes() {
+            shapes = [];
+            for(let i=0; i<3; i++) {
+                let type = SHAPES[Math.floor(Math.random() * SHAPES.length)];
+                let color = `hsl(${Math.random() * 360}, 75%, 60%)`;
+                let sW = type[0].length * (CELL_SIZE * 0.6);
+                let startX = (CANVAS_W / 3) * i + (CANVAS_W / 6) - (sW / 2);
+                let startY = CANVAS_H - (CANVAS_H * 0.2);
+                
+                shapes.push({
+                    type, color, 
+                    x: startX, y: startY,
+                    targetX: startX, targetY: startY,
+                    origX: startX, origY: startY,
+                    scale: 0.6, targetScale: 0.6
+                });
+            }
+        }
+
+        function checkClear() {
+            let rClear = [], cClear = [];
+            for(let i=0; i<GRID_SIZE; i++) {
+                if(grid[i].every(c => c !== 0)) rClear.push(i);
+                if(grid.every(row => row[i] !== 0)) cClear.push(i);
+            }
+            rClear.forEach(r => {
+                for(let c=0; c<GRID_SIZE; c++) {
+                    createExplosion(OFFSET_X + c*CELL_SIZE + CELL_SIZE/2, OFFSET_Y + r*CELL_SIZE + CELL_SIZE/2, grid[r][c]);
+                    grid[r][c] = 0;
+                }
+            });
+            cClear.forEach(c => {
+                grid.forEach((row, rIdx) => {
+                    if(row[c] !== 0) {
+                        createExplosion(OFFSET_X + c*CELL_SIZE + CELL_SIZE/2, OFFSET_Y + rIdx*CELL_SIZE + CELL_SIZE/2, row[c]);
+                        row[c] = 0;
+                    }
+                });
+            });
+            if(rClear.length || cClear.length) {
+                score += (rClear.length + cClear.length) * 100;
+                scoreEl.innerText = score;
+                shake = 10;
+            }
+        }
+
+        function canPlace(type, r, c) {
+            if (r < 0 || c < 0 || r + type.length > GRID_SIZE || c + type[0].length > GRID_SIZE) return false;
+            for(let i=0; i<type.length; i++)
+                for(let j=0; j<type[i].length; j++)
+                    if(type[i][j] && grid[r+i][c+j] !== 0) return false;
+            return true;
+        }
+
+        function update() {
+            shapes.forEach(s => {
+                s.x += (s.targetX - s.x) * 0.3;
+                s.y += (s.targetY - s.y) * 0.3;
+                s.scale += (s.targetScale - s.scale) * 0.2;
+            });
+            particles.forEach((p, i) => {
+                p.x += p.vx; p.y += p.vy; p.life -= 0.04;
+                if(p.life <= 0) particles.splice(i, 1);
+            });
+            if(shake > 0) shake--;
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if(shake > 0) ctx.translate(Math.random()*4-2, Math.random()*4-2);
+
+            // Background Grid
+            for(let r=0; r<GRID_SIZE; r++) {
+                for(let c=0; c<GRID_SIZE; c++) {
+                    ctx.fillStyle = grid[r][c] || "#334155";
+                    ctx.beginPath();
+                    ctx.roundRect(OFFSET_X + c*CELL_SIZE, OFFSET_Y + r*CELL_SIZE, CELL_SIZE-3, CELL_SIZE-3, CELL_SIZE/6);
+                    ctx.fill();
+                }
+            }
+
+            // Shapes
+            shapes.forEach(s => {
+                ctx.fillStyle = s.color;
+                let sz = CELL_SIZE * s.scale;
+                s.type.forEach((row, rIdx) => row.forEach((v, cIdx) => {
+                    if(v) {
+                        ctx.beginPath();
+                        ctx.roundRect(s.x + cIdx*sz, s.y + rIdx*sz, sz-2, sz-2, (sz/6));
+                        ctx.fill();
+                    }
+                }));
+            });
+
+            // Particles
+            particles.forEach(p => {
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.fillRect(p.x, p.y, p.size, p.size);
+            });
+            ctx.globalAlpha = 1;
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            update();
+            requestAnimationFrame(draw);
+        }
+
+        function handleStart(ex, ey) {
+            const rect = canvas.getBoundingClientRect();
+            const x = (ex - rect.left) * (canvas.width / rect.width);
+            const y = (ey - rect.top) * (canvas.height / rect.height);
+            shapes.forEach(s => {
+                let sW = s.type[0].length * (CELL_SIZE * s.scale);
+                let sH = s.type.length * (CELL_SIZE * s.scale);
+                if(x > s.x - 20 && x < s.x + sW + 20 && y > s.y - 20 && y < s.y + sH + 20) {
+                    dragItem = s;
+                    s.targetScale = 1.0;
+                }
+            });
+        }
+
+        function handleMove(ex, ey) {
+            if(!dragItem) return;
+            const rect = canvas.getBoundingClientRect();
+            const x = (ex - rect.left) * (canvas.width / rect.width);
+            const y = (ey - rect.top) * (canvas.height / rect.height);
+            dragItem.targetX = x - (dragItem.type[0].length * CELL_SIZE) / 2;
+            dragItem.targetY = y - (dragItem.type.length * CELL_SIZE) - 50;
+        }
+
+        function handleEnd() {
+            if(!dragItem) return;
+            let c = Math.round((dragItem.targetX - OFFSET_X) / CELL_SIZE);
+            let r = Math.round((dragItem.targetY - OFFSET_Y) / CELL_SIZE);
+
+            if(canPlace(dragItem.type, r, c)) {
+                dragItem.type.forEach((row, i) => row.forEach((v, j) => { if(v) grid[r+i][c+j] = dragItem.color; }));
+                shapes = shapes.filter(s => s !== dragItem);
+                checkClear();
+                if(shapes.length === 0) spawnShapes();
+            } else {
+                dragItem.targetX = dragItem.origX;
+                dragItem.targetY = dragItem.origY;
+                dragItem.targetScale = 0.6;
+            }
+            dragItem = null;
+        }
+
+        window.addEventListener('resize', resize);
+        canvas.addEventListener('mousedown', e => handleStart(e.clientX, e.clientY));
+        window.addEventListener('mousemove', e => handleMove(e.clientX, e.clientY));
+        window.addEventListener('mouseup', handleEnd);
+        canvas.addEventListener('touchstart', e => { e.preventDefault(); handleStart(e.touches[0].clientX, e.touches[0].clientY); });
+        window.addEventListener('touchmove', e => { if(dragItem) { e.preventDefault(); handleMove(e.touches[0].clientX, e.touches[0].clientY); } }, {passive: false});
+        window.addEventListener('touchend', handleEnd);
+
+        if (!CanvasRenderingContext2D.prototype.roundRect) {
+            CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+                this.rect(x, y, w, h); return this;
+            };
+        }
+
+        resize();
+        spawnShapes();
+        draw();
+    </script>
+</body>
+</html>
